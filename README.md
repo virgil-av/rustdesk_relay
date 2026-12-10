@@ -77,7 +77,7 @@ The installer provides both a browser dashboard and the `rustdeskctl` terminal m
 
 Open the HTTPS address printed at the end of installation, for example `https://192.168.1.40:8443/`. The dashboard binds to the board's LAN IPv4 address and has a randomly generated administrator password. The installer prints the password once; it is also stored in `/etc/rustdesk-dashboard/dashboard.env`, readable only by root. Use username `admin`.
 
-The dashboard certificate is self-signed, so your browser will show a certificate warning the first time. Verify that the address is the board's LAN IP, then proceed to the page. The dashboard shows the RustDesk OSS client settings (ID Server from your configured relay address, Relay Server blank, API Server blank, and Key), plus service/boot state, listening ports, uptime/storage, and recent logs. Use **Download public key** to save `id_ed25519.pub` for RustDesk clients. It can start/stop/restart either server component, pull an updated RustDesk image, create a key backup, and change the advertised relay hostname/IP (which restarts `hbbs`).
+The dashboard certificate is self-signed, so your browser will show a certificate warning the first time. Verify that the address is the board's LAN IP, then proceed to the page. The dashboard shows the RustDesk OSS client settings (ID Server from your configured relay address, Relay Server blank, API Server blank, and Key), plus service/boot state, listening ports, uptime/storage, and recent logs. Use **Download public key** to save `id_ed25519.pub`. Or choose **Generate and copy import string**, then in each RustDesk client choose **Settings → Network → Import Server Config** and paste/apply the copied string. The generated value uses RustDesk's client export format (reversed Base64 JSON) and contains the server address and public key; it's meant to be shared with clients, not kept private like the server's private key. The dashboard can also start/stop/restart either server component, pull an updated RustDesk image, create a key backup, and change the advertised relay hostname/IP (which restarts `hbbs`).
 
 Dashboard maintenance commands:
 
@@ -172,3 +172,4 @@ RustDesk typically tries a direct peer-to-peer connection first; relay traffic i
 - [RustDesk Server OSS overview](https://rustdesk.com/docs/en/self-host/rustdesk-server-oss/)
 - [Official Docker deployment and ports](https://rustdesk.com/docs/en/self-host/rustdesk-server-oss/docker/)
 - [RustDesk Server OSS installation](https://rustdesk.com/docs/en/self-host/rustdesk-server-oss/install/)
+- [RustDesk client configuration and import/export](https://rustdesk.com/docs/en/self-host/client-configuration/)

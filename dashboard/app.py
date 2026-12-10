@@ -2,7 +2,9 @@
 """Authenticated LAN dashboard for a RustDesk Server OSS host."""
 from __future__ import annotations
 
+import base64
 import hmac
+import json
 import os
 import re
 import subprocess
@@ -107,6 +109,24 @@ def download_public_key(_: Annotated[str, Depends(authenticate)]) -> FileRespons
     return FileResponse(key_path, filename='id_ed25519.pub', media_type='text/plain')
 
 
+@app.get('/api/client-config')
+def get_client_config(_: Annotated[str, Depends(authenticate)]) -> dict:
+    settings = status_data()
+    if not settings['relay_host']:
+        raise HTTPException(409, 'Set the ID/relay server address first.')
+    if not settings['public_key']:
+        raise HTTPException(409, 'RustDesk public key has not been generated yet.')
+    # RustDesk's client export format is reversed Base64 of compact JSON.
+    payload = {
+        'host': settings['relay_host'],
+        'relay': '',
+        'api': '',
+        'key': settings['public_key'],
+    }
+    encoded = base64.b64encode(json.dumps(payload, separators=(',', ':'), ensure_ascii=False).encode('utf-8')).decode('ascii')
+    return {'config': encoded[::-1]}
+
+
 @app.get('/api/backup/latest')
 def download_backup(_: Annotated[str, Depends(authenticate)]) -> FileResponse:
     archives = sorted(Path('/var/backups/rustdesk').glob('rustdesk-server-backup-*.tar.gz'))
@@ -169,5 +189,7 @@ PAGE = r'''<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name
 <script>let auth=sessionStorage.getItem('rdAuth')||'';async function req(path,opt={}){opt.headers={...(opt.headers||{}),...(auth?{Authorization:'Basic '+auth}:{})};if(opt.body)opt.headers['Content-Type']='application/json';let r=await fetch(path,opt);if(r.status===401){let u=prompt('Dashboard username','admin');if(u===null)throw Error('Login cancelled');let p=prompt('Dashboard password');if(p===null)throw Error('Login cancelled');auth=btoa(unescape(encodeURIComponent(u+':'+p)));sessionStorage.setItem('rdAuth',auth);opt.headers.Authorization='Basic '+auth;r=await fetch(path,opt)}if(!r.ok){let d=await r.json().catch(()=>({detail:r.statusText}));throw Error(d.detail||'Request failed')}return r.json()}function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}async function loadLogs(){try{document.querySelector('#logs').textContent=(await req('/api/logs')).logs||'(No logs returned)'}catch(e){document.querySelector('#logs').textContent=e.message}}async function refresh(){try{let d=await req('/api/status');document.querySelector('#services').innerHTML=Object.entries(d.services).map(([n,s])=>`<div class="card"><div class="service">${esc(n)}</div><p>State: <b class="${s.state==='active'?'ok':'bad'}">${esc(s.state)}</b></p><p>Starts at boot: <b class="${s.enabled_at_boot==='enabled'?'ok':'bad'}">${esc(s.enabled_at_boot)}</b></p></div>`).join('');document.querySelector('#ports').innerHTML=d.listeners.map(p=>`<div class="row"><span>${p.protocol} ${p.port}</span><b class="${p.listening?'ok':'bad'}">${p.listening?'Listening':'Not listening'}</b></div>`).join('');document.querySelector('#runtime').innerHTML=`Uptime: ${Math.floor(d.uptime_seconds/60)} min<br>Disk: ${esc(d.disk)}<br>Containers: ${d.containers.map(esc).join('<br>')||'none reported'}`;document.querySelector('#key').textContent=d.public_key||'Public key not found';document.querySelector('#relayHost').value=d.relay_host||'';document.querySelector('#updated').textContent='Updated '+new Date().toLocaleTimeString();await loadLogs()}catch(e){document.querySelector('#message').textContent=e.message}}async function saveConfig(){let relay_host=document.querySelector('#relayHost').value.trim();if(!relay_host)return;try{let d=await req('/api/config',{method:'POST',body:JSON.stringify({relay_host})});document.querySelector('#message').textContent=d.message;setTimeout(refresh,1500)}catch(e){document.querySelector('#message').textContent=e.message}}async function act(action){if(action==='stop'&&!confirm('Stop both services?'))return;if(action==='update'&&!confirm('Pull latest image and restart services now?'))return;if(action==='backup'&&!confirm('Create backup containing the private key?'))return;try{let d=await req('/api/action',{method:'POST',body:JSON.stringify({action})});document.querySelector('#message').textContent=d.message;setTimeout(refresh,1200)}catch(e){document.querySelector('#message').textContent=e.message}}refresh();setInterval(refresh,15000);</script></body></html>'''
 
 PAGE = PAGE.replace('<section class="card"><h2>Client public key</h2><div id="key" class="key muted">Loading…</div></section>', '<section class="card"><h2>RustDesk client settings (OSS)</h2><p>ID server: <code id="clientId">Loading…</code></p><p>Relay server: <b>Leave blank</b></p><p>API server: <b>Leave blank</b></p><div class="row"><div><p>Key:</p><div id="key" class="key muted">Loading…</div></div><button onclick="downloadKey()">Download public key</button></div></section>')
+PAGE = PAGE.replace('<p>API server: <b>Leave blank</b></p>', '<p>API server: <b>Leave blank</b></p><p>On each client, choose Settings → Network → Import Server Config, then paste this value and apply it.</p><div class="row"><button onclick="generateImportConfig()">Generate and copy import string</button></div><textarea id="importConfig" readonly rows="3" style="display:none;width:100%;margin-top:12px;padding:10px;border-radius:8px;background:#0b0f14;border:1px solid var(--line);color:var(--text);overflow-wrap:anywhere"></textarea>')
 PAGE = PAGE.replace("async function refresh(){", "async function downloadKey(){try{await req('/api/status');let r=await fetch('/api/key',{headers:{Authorization:'Basic '+auth}});if(!r.ok)throw Error('Public key download failed');let a=document.createElement('a');a.href=URL.createObjectURL(await r.blob());a.download='id_ed25519.pub';a.click();URL.revokeObjectURL(a.href)}catch(e){document.querySelector('#message').textContent=e.message}}async function refresh(){")
+PAGE = PAGE.replace("async function refresh(){", "async function generateImportConfig(){try{let d=await req('/api/client-config');let box=document.querySelector('#importConfig');box.value=d.config;box.style.display='block';try{await navigator.clipboard.writeText(d.config)}catch{box.focus();box.select();document.execCommand('copy')}document.querySelector('#message').textContent='RustDesk import string copied to clipboard. Paste it with Import Server Config in each client.'}catch(e){document.querySelector('#message').textContent=e.message}}async function refresh(){")
 PAGE = PAGE.replace("document.querySelector('#key').textContent=d.public_key||'Public key not found';", "document.querySelector('#key').textContent=d.public_key||'Public key not found';document.querySelector('#clientId').textContent=d.relay_host||'Set the relay address below';")
