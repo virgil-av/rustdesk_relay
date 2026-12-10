@@ -152,6 +152,7 @@ say "Downloading the official RustDesk Server image and starting both services"
 docker pull "$IMAGE"
 systemctl enable --now rustdesk-hbbr.service rustdesk-hbbs.service rustdesk-dashboard.service
 install -m 0755 "${SCRIPT_DIR}/rustdeskctl.sh" /usr/local/sbin/rustdeskctl
+install -m 0755 "${SCRIPT_DIR}/rustdeskdash.sh" /usr/local/sbin/rustdeskdash
 
 [[ "$(systemctl is-enabled rustdesk-hbbr.service)" == enabled ]] || die "Could not enable hbbr to start at boot."
 [[ "$(systemctl is-enabled rustdesk-hbbs.service)" == enabled ]] || die "Could not enable hbbs to start at boot."

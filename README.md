@@ -4,6 +4,16 @@ This package installs **RustDesk Server OSS** (`hbbs` + `hbbr`) on either an Ora
 
 The Orange Pi PC is an older, relatively low-powered board. It should work for a small number of connections, but connection performance depends mostly on upload bandwidth and whether traffic must be relayed. The NanoPi R4S is the stronger choice when available.
 
+## Files and what they do
+
+- `install.sh` installs or configures Docker (it keeps an existing `docker` command), installs the dashboard's Python dependencies in a virtual environment, creates the systemd services, and enables them at boot.
+- `rustdeskctl.sh` provides the terminal menu and commands for status, monitoring, logs, service control, image updates, key display, and backups. The installer installs it as `/usr/local/sbin/rustdeskctl`.
+- `rustdeskdash.sh` provides separate dashboard controls: status, URL, monitoring, start/stop/restart, logs, and password recovery or reset. The installer installs it as `/usr/local/sbin/rustdeskdash`.
+- `dashboard/app.py` is the authenticated FastAPI web dashboard. It reports service and port status, shows logs and client setup values, and handles server controls and configuration changes.
+- `dashboard/requirements.txt` lists FastAPI and Uvicorn, installed into `/opt/rustdesk-dashboard/venv` by the installer.
+
+RustDesk Server OSS itself runs as two services: `hbbs` handles IDs/rendezvous and tells clients where the relay is; `hbbr` relays session traffic when a direct peer-to-peer connection cannot be made.
+
 ## Before installing
 
 You need:
@@ -69,6 +79,21 @@ Open the HTTPS address printed at the end of installation, for example `https://
 
 The dashboard certificate is self-signed, so your browser will show a certificate warning the first time. Verify that the address is the board's LAN IP, then proceed to the page. The dashboard shows the RustDesk OSS client settings (ID Server from your configured relay address, Relay Server blank, API Server blank, and Key), plus service/boot state, listening ports, uptime/storage, and recent logs. Use **Download public key** to save `id_ed25519.pub` for RustDesk clients. It can start/stop/restart either server component, pull an updated RustDesk image, create a key backup, and change the advertised relay hostname/IP (which restarts `hbbs`).
 
+Dashboard maintenance commands:
+
+```bash
+sudo rustdeskdash                         # interactive dashboard menu
+sudo rustdeskdash status                  # service and listener status
+sudo rustdeskdash monitor                 # live view; Ctrl+C to exit
+sudo rustdeskdash restart                 # restart web interface
+sudo rustdeskdash logs                    # follow dashboard logs
+sudo rustdeskdash url                     # print its LAN URL
+sudo rustdeskdash password                # recover current admin password
+sudo rustdeskdash reset-password          # generate and apply a new password
+```
+
+The dashboard login username is `admin`. Password recovery prints the current password; reset generates and applies a replacement, then prints it. The source settings file is `/etc/rustdesk-dashboard/dashboard.env` and is root-readable only. The dashboard service is separate from the RustDesk ID and relay services, so restarting it does not restart an active RustDesk relay. You can also use `sudo systemctl restart rustdesk-dashboard` and `sudo journalctl -u rustdesk-dashboard -f` directly.
+
 Keep port **8443** on the LAN only: do not create a router port-forward for it. If you have enabled a host firewall, allow 8443/TCP only from your LAN subnet. For UFW, replace the example subnet with yours:
 
 ```bash
@@ -100,15 +125,43 @@ sudo rustdeskctl backup
 
 `monitor` refreshes every five seconds and shows service/container state, whether expected ports are listening, the client public key, and recent service log activity. Press **Ctrl+C** to exit the monitor or log view. This is a server-health/activity monitor: the free OSS server does not provide a live per-client session dashboard or authenticated user list; its logs only report activity the server emits. For individual client connection status, check the RustDesk client itself.
 
+## Verify and monitor connections
+
+A green **Ready** status in a RustDesk client means it reached the ID/rendezvous service. It does not by itself mean a remote desktop session is active or that the relay carried that session. RustDesk tries a direct peer-to-peer connection when possible. If that works, `hbbr` may have no log entry for the session. If the direct connection fails and RustDesk falls back to your relay, `hbbr` logs the relay request; when both ends arrive, the log can show that the request was paired. A relay log entry without adding `/r` is normal: it means the client needed relay fallback. See RustDesk's [self-hosted connection flow](https://rustdesk.com/docs/en/self-host/) and [force-relay FAQ](https://github.com/rustdesk/rustdesk/wiki/FAQ#force-relay).
+
+To watch relay activity while starting a connection:
+
+```bash
+sudo journalctl -u rustdesk-hbbr -f
+```
+
+In another terminal, watch ID/rendezvous activity:
+
+```bash
+sudo journalctl -u rustdesk-hbbs -f
+```
+
+Or view both services together:
+
+```bash
+sudo journalctl -u rustdesk-hbbs -u rustdesk-hbbr --since '15 minutes ago' --no-pager
+```
+
+The dashboard's **Recent server logs** panel shows the same systemd logs and refreshes with the dashboard. For a test that specifically exercises the relay, connect to a second RustDesk device and append `/r` to its ID (for example `123456789/r`); RustDesk documents this as forcing relay. Remove the suffix for normal use. To verify access from outside your home, test with one device on a mobile hotspot rather than relying only on two devices on the same LAN.
+
 To confirm automatic startup is enabled after installation, run `sudo systemctl is-enabled rustdesk-hbbs rustdesk-hbbr rustdesk-dashboard`; all three should report `enabled`. `sudo systemctl status rustdesk-hbbs rustdesk-hbbr rustdesk-dashboard` shows whether they are running now.
 
 The data and keys remain under `/opt/rustdesk-server/data` when containers are restarted or updated. `sudo rustdeskctl backup` creates a root-readable archive under `/root`; dashboard backups are stored under `/var/backups/rustdesk`. Keep backups secure because they include the private server key. Losing the private key means clients need the new public key.
 
 ## Troubleshooting
 
-- **Not ready:** Check DNS/public IP, router port forwards, host firewall, and `journalctl` output. Confirm that TCP 21115–21117 and UDP 21116 reach the board.
+- **Not ready:** Check that both `hbbs` and `hbbr` are active (`sudo rustdeskctl status`), then check DNS/public IP, router port forwards, host firewall, and logs. Confirm that TCP 21115–21117 and UDP 21116 reach the board.
 - **Works on LAN, not outside:** Check router forwarding and CGNAT. A WAN address in `100.64.0.0/10`, RFC1918 ranges, or a WAN address different from what public IP lookup reports often indicates upstream NAT.
-- **ID works but relay fails:** Check TCP 21117 forwarding and confirm the relay hostname/IP entered in the clients is reachable.
+- **ID works but relay fails:** Check TCP 21117 forwarding and confirm the relay hostname/IP configured in the dashboard is correct and reachable. Look for an `hbbr` relay request in the logs while testing.
+- **Client says Ready but no relay log appears:** The connection may be direct peer-to-peer, so `hbbr` was not needed. Force a relay test with `/r` appended to the target ID.
+- **Can't open the dashboard:** Confirm `rustdesk-dashboard` is active, use the board's current LAN IP on port 8443, and allow 8443/TCP from your LAN in the host firewall. Do not router-forward this management port.
+- **Dashboard won't start:** Check `sudo journalctl -u rustdesk-dashboard -n 100 --no-pager`; it may identify a missing file, Python dependency, or systemd configuration issue.
+- **Forgot the dashboard password:** Run `sudo grep '^DASHBOARD_PASSWORD=' /etc/rustdesk-dashboard/dashboard.env` on the board.
 - **Image/architecture error:** Check `dpkg --print-architecture`. The expected values are `armhf` (Orange Pi PC 32-bit) or `arm64` (NanoPi R4S 64-bit). Armbian images and board revisions can differ.
 - **Services fail:** `sudo journalctl -u rustdesk-hbbs -u rustdesk-hbbr --no-pager`.
 
